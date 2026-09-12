@@ -52,6 +52,12 @@ export function splitIntoChapters(rawText) {
       title: h.inlineTitle ? h.inlineTitle.slice(0, 160) : null,
       raw_source_text,
       word_count,
+      // Line boundaries within the input text, in the same units the caller
+      // passed in (e.g. rawText.split(/\r\n|\r|\n/)). Not used by the .txt
+      // import path — added so a caller (e.g. PDF import) can map a chapter
+      // back to the page(s) it came from without re-detecting boundaries.
+      startLine: h.lineIndex,
+      endLine,
     }
   })
 

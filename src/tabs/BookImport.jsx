@@ -1,13 +1,18 @@
 import React, { useRef, useState } from 'react'
 import { splitIntoChapters, suggestTitleFromFileName } from '../lib/bookImport'
+import { extractPdfPages, buildPageTaggedText, chapterSourceLocation } from '../lib/pdfImport'
 
 // R9.1 — Plain-text Book Journey ingestion.
-// STRUCTURE-PRESERVATION ONLY: reads a .txt file, detects chapter
-// boundaries deterministically, and — only after explicit human
+// R9.2 — PDF Book Journey ingestion (added below, same guarantees).
+// STRUCTURE-PRESERVATION ONLY: reads a .txt or .pdf file, detects chapter
+// boundaries deterministically (identical detector for both — PDF pages are
+// merged into one text blob first), and — only after explicit human
 // confirmation — creates one yfg_books row and one yfg_book_chapters row
 // per detected chapter (raw_source_text preserved verbatim, status
-// defaults to "imported"). No analysis, quotes, scripture, illustrations,
-// references, production, publishing, or queue writes happen here.
+// defaults to "imported"). PDF chapters additionally record a
+// source_location page range (e.g. "PDF pp. 12–18") for traceability.
+// No analysis, quotes, scripture, illustrations, references, production,
+// publishing, or queue writes happen here. No OCR, no AI text cleanup.
 
 const ws = {
   overlay: {
@@ -61,9 +66,10 @@ const ws = {
 
 export default function BookImport({ supabase, onClose, onImported }) {
   const fileInputRef = useRef(null)
-  const [step, setStep] = useState('select') // select | preview | importing | done
+  const [step, setStep] = useState('select') // select | parsing | preview | importing | done
   const [fileName, setFileName] = useState('')
   const [rawText, setRawText] = useState('')
+  const [sourceFormat, setSourceFormat] = useState('txt') // 'txt' | 'pdf'
   const [title, setTitle] = useState('')
   const [author, setAuthor] = useState('')
   const [parseResult, setParseResult] = useState(null)
@@ -79,11 +85,17 @@ export default function BookImport({ supabase, onClose, onImported }) {
     setErr('')
     const file = e.target.files && e.target.files[0]
     if (!file) return
-    if (!/\.txt$/i.test(file.name)) {
-      setErr('Only .txt files are supported in this version. PDF, EPUB, and DOCX are not yet supported.')
+    if (/\.txt$/i.test(file.name)) {
+      loadTxtFile(file)
+    } else if (/\.pdf$/i.test(file.name)) {
+      loadPdfFile(file)
+    } else {
+      setErr('Only .txt and .pdf files are supported in this version. EPUB and DOCX are not yet supported.')
       if (fileInputRef.current) fileInputRef.current.value = ''
-      return
     }
+  }
+
+  function loadTxtFile(file) {
     const reader = new FileReader()
     reader.onerror = () => setErr('The file could not be read. Please try again.')
     reader.onload = () => {
@@ -91,6 +103,7 @@ export default function BookImport({ supabase, onClose, onImported }) {
       const result = splitIntoChapters(text)
       setFileName(file.name)
       setRawText(text)
+      setSourceFormat('txt')
       setTitle(suggestTitleFromFileName(file.name))
       setParseResult(result)
       if (result.chapters.length === 0) {
@@ -102,6 +115,43 @@ export default function BookImport({ supabase, onClose, onImported }) {
     reader.readAsText(file)
   }
 
+  function loadPdfFile(file) {
+    setStep('parsing')
+    const reader = new FileReader()
+    reader.onerror = () => { setErr('The file could not be read. Please try again.'); setStep('select') }
+    reader.onload = async () => {
+      try {
+        const arrayBuffer = reader.result
+        const { pages, issues: pageIssues } = await extractPdfPages(arrayBuffer)
+        if (pages.length === 0) {
+          setErr(pageIssues[0] || 'No pages could be read from this PDF.')
+          setStep('select')
+          return
+        }
+        const { combinedText, lineToPage } = buildPageTaggedText(pages)
+        const chapterResult = splitIntoChapters(combinedText)
+        if (chapterResult.chapters.length === 0) {
+          setErr(chapterResult.issues[0] || 'No chapters could be detected in this file.')
+          setStep('select')
+          return
+        }
+        const chapters = chapterResult.chapters.map(c => ({
+          ...c,
+          source_location: chapterSourceLocation(c, lineToPage),
+        }))
+        setFileName(file.name)
+        setSourceFormat('pdf')
+        setTitle(suggestTitleFromFileName(file.name.replace(/\.pdf$/i, '')))
+        setParseResult({ chapters, issues: [...pageIssues, ...chapterResult.issues] })
+        setStep('preview')
+      } catch (e) {
+        setErr('The PDF could not be processed: ' + (e?.message || String(e)))
+        setStep('select')
+      }
+    }
+    reader.readAsArrayBuffer(file)
+  }
+
   async function doImport() {
     if (!title.trim()) { setErr('Give the book a title first.'); return }
     if (!parseResult || parseResult.chapters.length === 0) { setErr('No chapters to import.'); return }
@@ -110,7 +160,7 @@ export default function BookImport({ supabase, onClose, onImported }) {
 
     const { data: book, error: bookErr } = await supabase
       .from('yfg_books')
-      .insert({ title: title.trim(), author: author.trim() || null, source_format: 'txt' })
+      .insert({ title: title.trim(), author: author.trim() || null, source_format: sourceFormat })
       .select().single()
     if (bookErr) {
       setErr('Book could not be created: ' + bookErr.message)
@@ -124,6 +174,7 @@ export default function BookImport({ supabase, onClose, onImported }) {
       title: c.title,
       raw_source_text: c.raw_source_text,
       word_count: c.word_count,
+      source_location: c.source_location || null,
     }))
     const { error: chapErr } = await supabase.from('yfg_book_chapters').insert(chapterRows)
     if (chapErr) {
@@ -145,11 +196,11 @@ export default function BookImport({ supabase, onClose, onImported }) {
       <div style={ws.panel}>
         <div style={ws.header}>
           <div style={{ minWidth: 0 }}>
-            <p style={ws.kicker}>Book Journey — Import Book (R9.1)</p>
-            <h2 style={ws.title}>Import .txt Book</h2>
+            <p style={ws.kicker}>Book Journey — Import Book (R9.1/R9.2)</p>
+            <h2 style={ws.title}>Import Book</h2>
             <div>
-              <span style={ws.pill}>Supported: TXT</span>
-              <span style={ws.pill}>Not yet supported: PDF · EPUB · DOCX</span>
+              <span style={ws.pill}>Supported: TXT · PDF</span>
+              <span style={ws.pill}>Not yet supported: EPUB · DOCX</span>
             </div>
           </div>
           <button style={{ ...ws.btn, minHeight: 40, padding: '8px 12px' }} onClick={close} disabled={step === 'importing'}>Close</button>
@@ -159,12 +210,24 @@ export default function BookImport({ supabase, onClose, onImported }) {
 
         {step === 'select' && (
           <section style={ws.section}>
-            <h3 style={ws.sectionTitle}>Select a .txt file</h3>
+            <h3 style={ws.sectionTitle}>Select a .txt or .pdf file</h3>
             <p style={{ color: '#94a3b8', fontSize: 13, marginTop: 0 }}>
-              The original text is preserved exactly as written. Chapters are detected from lines such as
-              "Chapter 1", "CHAPTER ONE", or "Chapter 1: Title" — nothing is summarized or rewritten.
+              The original text is preserved exactly as written (extracted as-is from the PDF's text layer,
+              for PDFs). Chapters are detected from lines such as "Chapter 1", "CHAPTER ONE", or
+              "Chapter 1: Title" — nothing is summarized, rewritten, or interpreted. Scanned/image-only PDF
+              pages have no text layer to extract from — no OCR is performed, and any such pages are flagged
+              for your review before import.
             </p>
-            <input ref={fileInputRef} type="file" accept=".txt,text/plain" onChange={onFileChosen} style={{ color: '#e2e8f0' }} />
+            <input ref={fileInputRef} type="file" accept=".txt,.pdf,text/plain,application/pdf" onChange={onFileChosen} style={{ color: '#e2e8f0' }} />
+          </section>
+        )}
+
+        {step === 'parsing' && (
+          <section style={ws.section}>
+            <h3 style={ws.sectionTitle}>Reading PDF…</h3>
+            <p style={{ color: '#94a3b8', fontSize: 13 }}>
+              Extracting text page by page. Larger PDFs can take a few seconds — please wait.
+            </p>
           </section>
         )}
 
@@ -178,7 +241,7 @@ export default function BookImport({ supabase, onClose, onImported }) {
               <input style={ws.input} value={title} onChange={e => setTitle(e.target.value)} disabled={step === 'importing'} />
               <label style={ws.label}>Author (optional)</label>
               <input style={ws.input} value={author} onChange={e => setAuthor(e.target.value)} disabled={step === 'importing'} />
-              <span style={ws.pill}>Source format: txt</span>
+              <span style={ws.pill}>Source format: {sourceFormat}</span>
               <span style={ws.pill}>Detected chapters: {parseResult.chapters.length}</span>
             </section>
 
@@ -195,7 +258,9 @@ export default function BookImport({ supabase, onClose, onImported }) {
                   <div style={{ fontWeight: 800, color: '#f1f5f9' }}>
                     Chapter {c.chapter_number}{c.title ? `: ${c.title}` : ' (untitled)'}
                   </div>
-                  <div style={{ color: '#94a3b8', fontSize: 12, margin: '4px 0' }}>{c.word_count} words</div>
+                  <div style={{ color: '#94a3b8', fontSize: 12, margin: '4px 0' }}>
+                    {c.word_count} words{c.source_location ? ` · ${c.source_location}` : ''}
+                  </div>
                   <div style={{ color: '#cbd5e1', fontSize: 13, whiteSpace: 'pre-wrap' }}>
                     {c.raw_source_text.slice(0, 150)}{c.raw_source_text.length > 150 ? '…' : ''}
                   </div>
