@@ -1,5 +1,7 @@
 import { useState, useEffect, useRef, lazy, Suspense } from 'react'
 import { supabase } from './utils/supabase'
+import { buildSermonPostText } from './lib/contentWorkflow'
+import { canScheduleQueueItem } from '../supabase/functions/yfg-ai-workflow/workflowGuards.js'
 import Navigation from './components/Navigation'
 import styles from './styles/styles'
 import Dashboard from './tabs/Dashboard'
@@ -36,9 +38,10 @@ const DailyCommandCenter = lazy(() => import('./tabs/DailyCommandCenter'))
 const LaunchReadinessCenter = lazy(() => import('./tabs/LaunchReadinessCenter'))
 const LaunchWeekStarterPack = lazy(() => import('./tabs/LaunchWeekStarterPack'))
 const ContentResearch = lazy(() => import('./tabs/ContentResearch'))
+const AIWorkflowStudio = lazy(() => import('./tabs/AIWorkflowStudio'))
 const AssetLibrary = lazy(() => import('./tabs/AssetLibrary'))
 const BookLibrary = lazy(() => import('./tabs/BookLibrary'))
-export default function App() {
+function Workspace() {
  const [ministers, setMinisters] = useState([])
  const [queue, setQueue] = useState([])
  const [birthdayOpportunities, setBirthdayOpportunities] = useState([])
@@ -492,7 +495,7 @@ export default function App() {
  const scheduledTime = new Date(dayStart)
  scheduledTime.setMinutes(postIndex * INTERVAL_MINUTES)
  const text = buildPostText(sermon, contentType, repetitionIndex)
- allPosts.push({ minister_name: sermon.minister, ministry_name: 'Weekly Sermon Planner v2', content_type: contentType, platform, content_text: text, status: 'scheduled', scheduled_at: scheduledTime.toISOString() })
+ allPosts.push({ minister_name: sermon.minister, ministry_name: 'Weekly Sermon Planner v2', content_type: contentType, platform, content_text: text, status: 'draft', scheduled_at: null })
  }
  }
 
@@ -500,23 +503,13 @@ export default function App() {
  }
 
  function buildPostText(sermon, contentType, index) {
- switch (contentType) {
- case 'Image Quote':
- return `IMAGE QUOTE ${index}\n\nCreate a premium Christian social media quote graphic inspired by the sermon "${sermon.title}" by ${sermon.minister}.\n\nUse deep navy and gold colors, soft glowing light rays, Bible-inspired atmosphere, elegant church media design, and a powerful faith-based quote drawn from this message:\n\n${sermon.notes.slice(0, 250)}\n\nMake it suitable for Instagram, Facebook, and YouTube Community posts.`
- case "Let's Pray":
- return `LET'S PRAY ${index}\n\nSermon: ${sermon.title}\nMinister: ${sermon.minister}\n\nFather, in the name of Jesus, let the truth of Your Word from this message become a living reality in my life.\n\nStrengthen my faith.\nRenew my mind.\nOrder my steps.\nHelp me obey Your instructions.\n\nLet my life produce fruit that glorifies You.\n\nIn Jesus' name, Amen.\n\n#YearningForGod #LetsPray #PrayerPost`
- case "Let's Prophesy":
- return `LET'S PROPHESY ${index}\n\nI declare that the Word of God is producing results in my life.\n\nI walk in light.\nI walk in wisdom.\nI walk in divine direction.\nI walk in favour.\nI walk in spiritual strength.\n\nEvery delay is broken.\nEvery confusion is cleared.\nEvery closed door opens by mercy.\n\nIn Jesus' name, Amen.\n\n#YearningForGod #LetsProphesy #PropheticDeclaration`
- case 'Shorts Script':
- return `SHORTS SCRIPT ${index}\n\nHOOK:\nWhat if one truth from God's Word could change your entire week?\n\nBODY:\nIn the sermon "${sermon.title}", ${sermon.minister} reminds us that God's Word is not just information. It is light, power, direction, and life.\n\nKEY LINE:\nDo not only hear the Word. Believe it, declare it, and live by it.\n\nCTA:\nType AMEN if you receive this today.\n\n#YearningForGod #ChristianShorts #FaithVideo`
- case 'Christian Lifestyle Post':
- return `CHRISTIAN LIFESTYLE POST ${index}\n\nSermon: ${sermon.title}\nMinister: ${sermon.minister}\n\nChristian life is not only what we believe; it is how we live.\n\nThis message reminds us to align our mindset, speech, decisions, relationships, discipline, and daily actions with the Word of God.\n\nToday, ask yourself:\n\nWhat truth from God's Word should I obey?\nWhat habit needs to change?\nWhat decision should reflect Christ?\n\nFaith must become lifestyle.\n\n#YearningForGod #ChristianLiving #SpiritualGrowth`
- default:
- return `${contentType} ${index}\n\nSermon: ${sermon.title}\nMinister: ${sermon.minister}\n\n${sermon.notes.slice(0, 300)}`
- }
+ return buildSermonPostText(sermon, contentType, index)
  }
 
  async function generateRemainingDaysOnly() {
+ alert('Bulk weekly scheduling is disabled. Save one editorial brief at a time, then route finished copy through human review.');
+ return;
+ /* legacy generation path retained temporarily for reference; it must not run */
  if (remainingDaysLock.current || busy || remainingDaysGenerating) return
  remainingDaysLock.current = true
 
@@ -611,8 +604,8 @@ export default function App() {
  content_type: contentType,
  platform,
  content_text: buildPostText(sermon, contentType, repetitionIndex),
- status: 'scheduled',
- scheduled_at: scheduledTime.toISOString(),
+ status: 'draft',
+ scheduled_at: null,
  }])
 
  if (error) { console.log(error) } else { insertedCount++ }
@@ -1319,27 +1312,10 @@ ${reflection}
 
  async function runAutomaticPublisher() {
  if (!autoPublishEnabled || publishingPaused) return
- if (autoPublishLock.current) return
- autoPublishLock.current = true
- try {
- const now = new Date()
- const nowIso = now.toISOString()
- const { data: lastAuto, error: lastErr } = await supabase.from('content_queue_main').select('last_auto_published_at').not('last_auto_published_at', 'is', null).order('last_auto_published_at', { ascending: false }).limit(1)
- if (!lastErr && lastAuto && lastAuto.length > 0) {
- const last = new Date(lastAuto[0].last_auto_published_at)
- if (now.getTime() - last.getTime() < publishingInterval * 60 * 1000) return
- }
- const { data, error } = await supabase.from('content_queue_main').select('id').eq('status', 'scheduled').lte('scheduled_at', nowIso).order('scheduled_at', { ascending: true }).limit(5)
- if (error || !data || data.length === 0) return
- const ids = data.map((p) => p.id)
- await supabase.from('content_queue_main').update({ status: 'published', updated_at: nowIso, published_at: nowIso, last_auto_published_at: nowIso }).in('id', ids)
- sessionPublishedRef.current += ids.length
- setSessionPublishedCount(sessionPublishedRef.current)
- addLog(`Auto-published ${ids.length} post(s). IDs: ${ids.join(', ')}`)
- await refreshAllQueueViews()
- } finally {
- autoPublishLock.current = false
- }
+ addLog('Automatic publishing is disabled: no verified server-side platform publisher is configured.')
+ setAutoPublishEnabled(false)
+ setPublishingPaused(true)
+ await savePublishingSettings({ autoPublishEnabled: false, publishingPaused: true })
  }
 
  async function getPerformanceStats() {
@@ -1512,6 +1488,9 @@ ${reflection}
  }
 
  async function generateWeeklySermonPlanner() {
+ alert('Bulk sermon scheduling is disabled. Use the reviewed editorial queue for individual source messages.');
+ return;
+ /* legacy generation path retained temporarily for reference; it must not run */
  const validSermons = weeklySermons.filter((sermon) => sermon.title.trim() && sermon.minister.trim() && sermon.notes.trim())
  if (validSermons.length === 0) { alert('Please add at least one complete sermon'); return }
  const exists = await weeklyPlanAlreadyExists()
@@ -1533,7 +1512,7 @@ ${reflection}
  for (const piece of contentPieces) {
  const scheduledTime = new Date(monday)
  scheduledTime.setMinutes(monday.getMinutes() + postNumber * 25)
- const { error } = await supabase.from('content_queue_main').insert([{ minister_name: sermon.minister, ministry_name: 'Weekly Sermon Planner v2', content_type: piece.type, platform: piece.platform, content_text: piece.text, status: 'scheduled', scheduled_at: scheduledTime.toISOString() }])
+ const { error } = await supabase.from('content_queue_main').insert([{ minister_name: sermon.minister, ministry_name: 'Weekly Sermon Planner v2', content_type: piece.type, platform: piece.platform, content_text: piece.text, status: 'draft', scheduled_at: null }])
  if (error) console.log(error)
  postNumber++
  }
@@ -1547,6 +1526,9 @@ ${reflection}
  }
 
  async function generateSundayWorkflowPlan() {
+ alert('Bulk Sunday scheduling is disabled. Use the reviewed editorial queue for individual source messages.');
+ return;
+ /* legacy generation path retained temporarily for reference; it must not run */
  const validSermons = weeklySermons.filter((sermon) => sermon.title.trim() && sermon.minister.trim() && sermon.notes.trim())
  if (validSermons.length === 0) { alert('Please add at least one complete sermon (title, minister, notes) before running the Sunday Workflow.'); return }
  const exists = await weeklyPlanAlreadyExists()
@@ -1990,18 +1972,49 @@ async function getBirthdayEvents() {
 
 
 
+ async function hasApprovedQueuePackage(id) {
+ const item = queue.find((candidate) => String(candidate.id) === String(id))
+ if (!item?.yfg_package_id || item.approved_for_publishing !== true) return false
+ const { data: publishingPackage, error: packageError } = await supabase
+   .from('yfg_publishing_packages')
+   .select('id, status, human_reviewed, production_id')
+   .eq('id', item.yfg_package_id)
+   .maybeSingle()
+ if (packageError || !publishingPackage || !publishingPackage.human_reviewed || !publishingPackage.production_id || !['ready', 'queued'].includes(publishingPackage.status)) return false
+ const { data: production, error: productionError } = await supabase
+   .from('yfg_content_production')
+   .select('status')
+   .eq('id', publishingPackage.production_id)
+   .maybeSingle()
+ return !productionError && canScheduleQueueItem(item, publishingPackage, production)
+ }
+
  async function updateManualPublishingStatus(id, action, payload = {}) {
+ if ((action === 'ready' || action === 'uploaded' || action === 'published') && !(await hasApprovedQueuePackage(id))) {
+ alert('This queue item is not linked to a human-reviewed publishing package with approved production. Prepare and review the package before scheduling or recording publication.')
+ return
+ }
+ if (action === 'uploaded' || action === 'published') {
+ try {
+ const liveUrl = new URL(payload.liveUrl || '')
+ if (!['http:', 'https:'].includes(liveUrl.protocol)) throw new Error('Invalid URL protocol')
+ } catch {
+ alert('A valid public post URL is required before marking this item published.')
+ return
+ }
+ }
  setBusy(true)
  try {
  const now = new Date().toISOString()
  const updates = { updated_at: now }
+ const liveUrl = action === 'uploaded' || action === 'published' ? new URL(payload.liveUrl).toString() : null
 
  if (action === 'uploaded' || action === 'published') {
  updates.status = 'published'
  updates.published_at = now
- updates.last_auto_published_at = now
+ updates.last_auto_published_at = null
  updates.published_by = 'manual-upload'
- if (payload.liveUrl) updates.external_post_url = payload.liveUrl
+ updates.external_post_url = liveUrl
  if (payload.platform) updates.platform = payload.platform
  if (payload.note) updates.external_post_id = payload.note
  }
@@ -2099,7 +2112,7 @@ async function getBirthdayEvents() {
  { platform: 'AI Poster', content_type: 'Prayer Image Prompt', scheduled_at: makeTime(20), content_text: `Create a clean Christian prayer graphic titled "Let's Pray, Let's Prophesy". Theme: ${theme}. Use deep navy and gold colors, soft glowing light rays, peaceful worship atmosphere, Bible and prayer visual elements, premium church media style, suitable for Facebook, Instagram, and YouTube Community posts.` },
  ]
  for (const item of prayerPack) {
- const { error } = await supabase.from('content_queue_main').insert([{ minister_name: 'Yearning for God', ministry_name: 'Daily Prayer Engine', content_type: item.content_type, platform: item.platform, content_text: item.content_text, status: 'scheduled', scheduled_at: item.scheduled_at }])
+ const { error } = await supabase.from('content_queue_main').insert([{ minister_name: 'Yearning for God', ministry_name: 'Daily Prayer Engine', content_type: item.content_type, platform: item.platform, content_text: item.content_text, status: 'draft', scheduled_at: null }])
  if (error) console.log(error)
  }
  alert("Today's Prayer Pack generated and scheduled")
@@ -2121,7 +2134,7 @@ async function getBirthdayEvents() {
  const scheduledTime = new Date(today); scheduledTime.setMinutes(today.getMinutes() + i * 25)
  const pillar = pillars[i]
  const contentText = `SERMON INTELLIGENCE POST\n\nPillar: ${pillar}\n\nSermon: ${sermonTitle}\nMinister: ${sermonMinister}\n\nKey Thought:\n${sermonNotes.slice(0, 350)}\n\nPost:\nToday, reflect on this area of Christian life: ${pillar}.\n\nGod's Word has power to shape our thinking, strengthen our faith, and align our lives with His purpose.\n\nPrayer:\nLord, help me apply Your truth in the area of ${pillar}. Let my life produce fruit that glorifies You.\n\n#YearningForGod #ChristianLife #${pillar.replaceAll(' ', '')}`
- const { error } = await supabase.from('content_queue_main').insert([{ minister_name: sermonMinister, ministry_name: 'Sermon Intelligence Engine', content_type: `Sermon Post - ${pillar}`, platform: 'Facebook', content_text: contentText, status: 'scheduled', scheduled_at: scheduledTime.toISOString() }])
+ const { error } = await supabase.from('content_queue_main').insert([{ minister_name: sermonMinister, ministry_name: 'Sermon Intelligence Engine', content_type: `Sermon Post - ${pillar}`, platform: 'Facebook', content_text: contentText, status: 'draft', scheduled_at: null }])
  if (error) console.log(error)
  }
  alert('25 sermon-based posts generated and scheduled')
@@ -2153,7 +2166,7 @@ async function getBirthdayEvents() {
  for (let i = 0; i < contentPieces.length; i++) {
  const scheduledTime = new Date(today); scheduledTime.setMinutes(today.getMinutes() + i * 25)
  const piece = contentPieces[i]
- const { error } = await supabase.from('content_queue_main').insert([{ minister_name: sermonMinister, ministry_name: 'Sermon Intelligence Engine v1.5', content_type: piece.type, platform: piece.platform, content_text: piece.text, status: 'scheduled', scheduled_at: scheduledTime.toISOString() }])
+ const { error } = await supabase.from('content_queue_main').insert([{ minister_name: sermonMinister, ministry_name: 'Sermon Intelligence Engine v1.5', content_type: piece.type, platform: piece.platform, content_text: piece.text, status: 'draft', scheduled_at: null }])
  if (error) console.log(error)
  }
  alert('Sermon Intelligence v1.5 generated 25 diverse posts')
@@ -2164,7 +2177,7 @@ async function getBirthdayEvents() {
  async function saveToQueue(platform, contentType, contentText, campaignStage = null, scheduledAt = null) {
  setBusy(true)
  try {
- const { error } = await supabase.from('content_queue_main').insert([{ minister_name: generatedPost.name, ministry_name: generatedPost.ministry, content_type: contentType, platform, content_text: contentText, campaign_stage: campaignStage, status: 'draft', scheduled_at: scheduledAt }])
+ const { error } = await supabase.from('content_queue_main').insert([{ minister_name: generatedPost.name, ministry_name: generatedPost.ministry, content_type: contentType, platform, content_text: contentText, campaign_stage: campaignStage, status: 'draft', scheduled_at: null }])
  if (error) { alert(error.message) } else { alert('Saved to Content Queue'); await refreshAllQueueViews() }
  } finally { setBusy(false) }
  }
@@ -2178,15 +2191,17 @@ async function getBirthdayEvents() {
  }
 
  async function updateStatus(id, status) {
+ if (status === 'scheduled') {
+ alert('Use the schedule control after the linked publishing package and source production have passed human review.')
+ return
+ }
+ if (status === 'published') {
+ alert('Do not mark a post published from its queue status alone. Confirm the post on the platform and save its live URL in Publishing.')
+ return
+ }
  setBusy(true)
  try {
- const updates = { status }
- if (status === 'published') {
- const now = new Date().toISOString()
- updates.updated_at = now
- updates.published_at = now
- updates.last_auto_published_at = now
- }
+ const updates = { status, updated_at: new Date().toISOString() }
  const { error } = await supabase.from('content_queue_main').update(updates).eq('id', id)
  if (error) { alert(error.message) } else { await refreshAllQueueViews() }
  } finally { setBusy(false) }
@@ -2195,6 +2210,10 @@ async function getBirthdayEvents() {
  async function updateScheduleDate(id, scheduledAt) {
  setBusy(true)
  try {
+ if (!(await hasApprovedQueuePackage(id))) {
+ alert('Scheduling requires a linked, human-reviewed publishing package and approved source production.')
+ return
+ }
  if (!scheduledAt) { alert('Please select date and time'); return }
  const dt = new Date(scheduledAt)
  if (isNaN(dt.getTime())) { alert('Invalid date/time'); return }
@@ -2217,17 +2236,21 @@ async function getBirthdayEvents() {
  async function saveEditedPost(id) {
  setBusy(true)
  try {
- const { error } = await supabase.from('content_queue_main').update({ content_text: editedContent }).eq('id', id)
+ const { error } = await supabase.from('content_queue_main').update({ content_text: editedContent, status: 'needs_review', approved_for_publishing: false, scheduled_at: null, updated_at: new Date().toISOString() }).eq('id', id)
  if (error) { alert(error.message) } else {
  alert('Post updated')
- setQueue((prev) => prev.map((item) => item.id === id ? { ...item, content_text: editedContent } : item))
- await getDailyContentPlannerStats(); await getPublishingStats(); await getTodayTimeline(); await getNextPosts()
+ setQueue((prev) => prev.map((item) => item.id === id ? { ...item, content_text: editedContent, status: 'needs_review', approved_for_publishing: false, scheduled_at: null } : item))
+ await refreshAllQueueViews()
  setEditingPostId(null); setEditedContent('')
  }
  } finally { setBusy(false) }
  }
 
  async function updateQueueItemContent(id, updates = {}) {
+ if (updates.status === 'published' || updates.status === 'scheduled') {
+ alert('Use the reviewed scheduling workflow. A queue status change cannot publish or schedule a post.')
+ return
+ }
  setBusy(true)
  try {
  const safeUpdates = {
@@ -2264,43 +2287,13 @@ async function getBirthdayEvents() {
  }
 
  async function publishNextPostNow() {
- if (publishingPaused) { alert('Publishing is paused'); return }
- setBusy(true)
- try {
- const nowIso = new Date().toISOString()
- const { data, error } = await supabase.from('content_queue_main').select('*').eq('status', 'scheduled').lte('scheduled_at', nowIso).order('scheduled_at', { ascending: true }).limit(1)
- if (error) { alert('Fetch error: ' + error.message); return }
- if (!data || data.length === 0) { alert('No due scheduled post found'); return }
- const nextPost = data[0]
- const { data: updatedRows, error: updateError } = await supabase.from('content_queue_main').update({ status: 'published', updated_at: nowIso, published_at: nowIso, last_auto_published_at: nowIso }).eq('id', nextPost.id).select()
- if (updateError) { alert('Update error: ' + updateError.message); return }
- if (!updatedRows || updatedRows.length === 0) { alert('Update ran but no row was changed. Check RLS or table permissions.'); return }
- sessionPublishedRef.current += 1
- setSessionPublishedCount(sessionPublishedRef.current)
- addLog(`Manual publish: ID ${nextPost.id} - ${nextPost.platform} / ${nextPost.content_type}`)
- alert('Post published successfully: ID ' + nextPost.id)
- await refreshAllQueueViews()
- } finally { setBusy(false) }
+ alert('Live publishing is not configured. Use the manual publishing workflow and confirm the public post URL.')
  }
 
  async function publishAllDuePostsNow() {
- if (publishingPaused) { alert('Publishing is paused'); return }
- setBusy(true)
- try {
- const nowIso = new Date().toISOString()
- const { data, error } = await supabase.from('content_queue_main').select('id').eq('status', 'scheduled').lte('scheduled_at', nowIso)
- if (error) { alert(error.message); return }
- if (!data || data.length === 0) { alert('No due posts found'); return }
- const ids = data.map((post) => post.id)
- const { data: updatedRows, error: updateError } = await supabase.from('content_queue_main').update({ status: 'published', updated_at: nowIso, published_at: nowIso, last_auto_published_at: nowIso }).in('id', ids).select()
- if (updateError) { alert(updateError.message); return }
- sessionPublishedRef.current += updatedRows.length
- setSessionPublishedCount(sessionPublishedRef.current)
- addLog(`Bulk publish: ${updatedRows.length} due post(s) published`)
- alert(`Published ${updatedRows.length} due post(s)`)
- await refreshAllQueueViews()
- } finally { setBusy(false) }
+ alert('Bulk live publishing is disabled until a server-side platform integration can verify every post.')
  }
+
 
  async function markNextPostFailed() {
  setBusy(true)
@@ -2349,6 +2342,7 @@ async function getBirthdayEvents() {
  }
 
  const draftCount = queue.filter((item) => item.status === 'draft').length
+ const needsReviewCount = queue.filter((item) => item.status === 'needs_review').length
  const scheduledCount = queue.filter((item) => item.status === 'scheduled').length
  const publishedCount = queue.filter((item) => item.status === 'published').length
 
@@ -2420,7 +2414,7 @@ async function getBirthdayEvents() {
  return (
  <div style={styles.app}>
  <h1 style={styles.title}>Yearning for God</h1>
- <h2 style={styles.subtitle}>Christian Media Growth Dashboard</h2>
+ <h2 style={styles.subtitle}>Christian Media &amp; Editorial Workspace</h2>
 
  <Navigation activeTab={activeTab} setActiveTab={setActiveTab} styles={styles} />
 
@@ -2615,6 +2609,7 @@ async function getBirthdayEvents() {
  queueFilter={queueFilter}
  setQueueFilter={setQueueFilter}
  draftCount={draftCount}
+ needsReviewCount={needsReviewCount}
  scheduledCount={scheduledCount}
  publishedCount={publishedCount}
  queueSearch={queueSearch}
@@ -2633,6 +2628,7 @@ async function getBirthdayEvents() {
  saveEditedPost={saveEditedPost}
  duplicateQueueItem={duplicateQueueItem}
  updateStatus={updateStatus}
+ updateManualPublishingStatus={updateManualPublishingStatus}
  deleteQueueItem={deleteQueueItem}
  updateQueueItemContent={updateQueueItemContent}
  setActiveTab={setActiveTab}
@@ -2861,9 +2857,81 @@ async function getBirthdayEvents() {
   />
 )}
 {activeTab === 'content-research' && <ContentResearch ctx={{ supabase, styles }} />}
+{activeTab === 'ai-workflows' && <AIWorkflowStudio supabase={supabase} styles={styles} />}
 {activeTab === 'asset-library' && <AssetLibrary ctx={{ supabase, styles }} />}
 {activeTab === 'book-journey' && <BookLibrary ctx={{ supabase, styles }} />}
  </Suspense>
  </div>
  )
+}
+
+function EditorialAccessGate() {
+ const [session, setSession] = useState(null)
+ const [role, setRole] = useState('')
+ const [email, setEmail] = useState('')
+ const [password, setPassword] = useState('')
+ const [loadingAuth, setLoadingAuth] = useState(true)
+ const [busy, setBusy] = useState(false)
+ const [error, setError] = useState('')
+
+ const verify = async (nextSession) => {
+  setSession(nextSession); setRole('')
+  if (!nextSession) { setLoadingAuth(false); return }
+  const { data, error: roleError } = await supabase.rpc('yfg_current_editorial_role')
+  if (roleError) {
+   setError('Could not verify your YFG editorial membership. Ask the YFG admin to provision your role, then sign in again.')
+   await supabase.auth.signOut(); setSession(null); setLoadingAuth(false); return
+  }
+  const memberRole = typeof data === 'string' ? data : data?.role
+  if (!['reader', 'editor', 'approver', 'admin'].includes(memberRole)) {
+   setError('This account does not have an active YFG editorial role. Contact the YFG admin.')
+   await supabase.auth.signOut(); setSession(null); setLoadingAuth(false); return
+  }
+  setRole(memberRole); setLoadingAuth(false)
+ }
+
+ useEffect(() => {
+  let active = true
+  supabase.auth.getSession().then(({ data }) => { if (active) void verify(data.session) })
+  const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+   if (active) queueMicrotask(() => { if (active) void verify(nextSession) })
+  })
+  return () => { active = false; data.subscription.unsubscribe() }
+ }, [])
+
+ async function signIn(event) {
+  event.preventDefault(); setBusy(true); setError('')
+  const { data, error: signInError } = await supabase.auth.signInWithPassword({ email, password })
+  if (signInError) setError(signInError.message)
+  else await verify(data.session)
+  setBusy(false)
+ }
+
+ if (loadingAuth) return <main style={{ maxWidth: 560, margin: '12vh auto', padding: 24 }}>Checking YFG access…</main>
+ if (!session || !role) return (
+  <main style={{ maxWidth: 460, margin: '10vh auto', padding: 28, background: '#111827', color: '#f8fafc', borderRadius: 16, fontFamily: 'system-ui, sans-serif' }}>
+   <h1 style={{ marginTop: 0 }}>Yearning for God</h1>
+   <p>Sign in with an invited editorial account to access the media workspace.</p>
+   <form onSubmit={signIn}>
+    <label style={{ display: 'block', margin: '14px 0' }}>Email<input type="email" autoComplete="username" value={email} onChange={event => setEmail(event.target.value)} required style={{ display: 'block', boxSizing: 'border-box', width: '100%', padding: 11, marginTop: 6 }} /></label>
+    <label style={{ display: 'block', margin: '14px 0' }}>Password<input type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} required style={{ display: 'block', boxSizing: 'border-box', width: '100%', padding: 11, marginTop: 6 }} /></label>
+    <button disabled={busy} style={{ padding: '10px 18px', cursor: 'pointer' }}>{busy ? 'Signing in…' : 'Sign in'}</button>
+   </form>
+   {error && <p role="alert" style={{ color: '#fecaca' }}>{error}</p>}
+   <p style={{ fontSize: 13, opacity: .8 }}>Public sign-up is disabled. An administrator must invite your account and assign your YFG role.</p>
+  </main>
+ )
+ return (
+  <>
+   <header style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 12, padding: '10px 18px', color: '#e5e7eb', background: '#111827', fontFamily: 'system-ui, sans-serif' }}>
+    <span>Signed in as <strong>{role}</strong></span>
+    <button type="button" onClick={() => supabase.auth.signOut()} style={{ padding: '7px 12px', cursor: 'pointer' }}>Sign out</button>
+   </header>
+   <Workspace />
+  </>
+ )
+}
+
+export default function App() {
+ return <EditorialAccessGate />
 }

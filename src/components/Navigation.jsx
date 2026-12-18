@@ -19,6 +19,7 @@ const groups = [
       { id: 'stats-follow-up', label: 'Stats Follow-Up', icon: 'SF' },
       { id: 'content-calendar', label: 'Content Calendar', icon: 'CA' },
       { id: 'content-research', label: 'Content Research', icon: 'CR' },
+      { id: 'ai-workflows', label: 'Editorial AI Workflows', icon: 'AI' },
     ],
   },
   {

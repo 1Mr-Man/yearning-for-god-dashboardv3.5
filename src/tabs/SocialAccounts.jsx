@@ -82,8 +82,8 @@ export default function SocialAccounts({ supabase, styles }) {
         <div style={{ display: 'grid', gap: 8 }}>
           <div>✅ No passwords are stored here</div>
           <div>✅ Test Mode prevents accidental live publishing</div>
-          <div>✅ Manual Approval protects the 175 scheduled posts</div>
-          <div>⚠️ Auto Publishing should remain OFF until Monday launch check</div>
+          <div>✅ Dry runs update local workflow notes only; they do not test OAuth or publish</div>
+          <div>⚠️ Live publishing is not configured in this dashboard. Keep it manual until a server integration is verified.</div>
         </div>
       </div>
 

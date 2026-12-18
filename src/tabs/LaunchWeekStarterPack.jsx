@@ -431,8 +431,8 @@ Paste live URL after manual posting and record 24-hour stats the next day.`
             ministry_name: 'Yearning for God',
             minister_name: 'Yearning for God',
             content_text: makeMainPostText(day, theme),
-            status: 'scheduled',
-            scheduled_at: day.main.scheduled_at,
+            status: 'draft',
+            scheduled_at: null,
             created_at: new Date().toISOString(),
           })
         }
@@ -445,8 +445,8 @@ Paste live URL after manual posting and record 24-hour stats the next day.`
             ministry_name: 'Yearning for God',
             minister_name: day.quote.author || 'Christian Quote Library',
             content_text: makeQuotePostText(day, theme),
-            status: 'scheduled',
-            scheduled_at: day.quote.scheduled_at,
+            status: 'draft',
+            scheduled_at: null,
             created_at: new Date().toISOString(),
           })
         }
@@ -459,8 +459,8 @@ Paste live URL after manual posting and record 24-hour stats the next day.`
             ministry_name: 'Yearning for God',
             minister_name: 'Yearning for God',
             content_text: makeMusicPostText(day, theme),
-            status: 'scheduled',
-            scheduled_at: day.music.scheduled_at,
+            status: 'draft',
+            scheduled_at: null,
             created_at: new Date().toISOString(),
           })
         }

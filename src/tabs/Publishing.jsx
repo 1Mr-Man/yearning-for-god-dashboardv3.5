@@ -350,8 +350,11 @@ export default function Publishing({
 
   async function markUploaded(item) {
     const liveUrl = getLiveUrlValue(item, liveUrls)
-    if (!liveUrl) {
-      alert('Paste the live post URL first.')
+    try {
+      const parsedUrl = new URL(liveUrl)
+      if (!['http:', 'https:'].includes(parsedUrl.protocol)) throw new Error('Invalid URL')
+    } catch {
+      alert('Confirm the post is live and paste its public URL first.')
       return
     }
     await updateManualPublishingStatus(item.id, 'uploaded', {
@@ -363,8 +366,15 @@ export default function Publishing({
 
   async function saveLiveUrl(item) {
     const liveUrl = getLiveUrlValue(item, liveUrls)
-    if (!liveUrl) {
-      alert('Paste the live post URL first.')
+    if (item.status === 'published') {
+      alert('This item is already marked published. Use Mark Uploaded / Published to save a verified post URL.')
+      return
+    }
+    try {
+      const parsedUrl = new URL(liveUrl)
+      if (!['http:', 'https:'].includes(parsedUrl.protocol)) throw new Error('Invalid URL')
+    } catch {
+      alert('Paste a valid public post URL first.')
       return
     }
     await updateManualPublishingStatus(item.id, 'uploaded', {
@@ -639,9 +649,12 @@ Return a short action plan.`
       </div>
 
       <div style={card}>
-        <h3>Monitor-only publisher status</h3>
+        <h3>Publishing status monitor</h3>
+        <p style={{ color: '#fde68a' }}>
+          This build is currently manual-review only. Live Facebook/Instagram publishing is not configured, and automatic database-only publishing is blocked.
+        </p>
         <p style={{ color: '#94a3b8' }}>
-          Online auto-publishing remains off. This section is only for monitoring old due-post logic.
+          Queue status is not proof that a post is live. Confirm manual posts with a live URL; platform publishing must be verified by the platform response before a post is marked published.
         </p>
         <div style={styles.statsBar || { display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 15 }}>
           <div style={styles.statPill || smallButton}><span style={{ color: '#94a3b8' }}>Waiting</span><strong style={{ color: '#f59e0b', marginLeft: 8 }}>{publishingStats.waiting || 0}</strong></div>
@@ -651,7 +664,7 @@ Return a short action plan.`
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           <button style={smallButton} onClick={async () => { await checkDuePostsNow?.(); await refreshDuePostsCount?.() }}>Check Due Posts</button>
-          <button style={smallButton} onClick={async () => { setAutoPublishEnabled?.(false); await savePublishingSettings?.({ autoPublishEnabled: false }) }}>
+          <button style={smallButton} onClick={async () => { await savePublishingSettings?.({ autoPublishEnabled: false, publishingPaused: true }) }}>
             Keep Auto Publishing OFF
           </button>
         </div>
