@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { supabase } from '../lib/supabase'
+import { supabase } from '../utils/supabase'
 
 export default function Ministers() {
   const [ministers, setMinisters] = useState([])

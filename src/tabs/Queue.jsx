@@ -324,6 +324,7 @@ Status: Converted from outdated countdown to birthday-today honour post.`
 }
 
 function getWorkflowLabel(item) {
+  if (item.status === 'needs_review') return { label: 'Needs Human Review', color: '#fbbf24', bg: 'rgba(251,191,36,.12)' }
   if (item.status === 'published') return { label: 'Published', color: '#22c55e', bg: 'rgba(34,197,94,.12)' }
   const musicLabel = getMusicWorkflowLabel(item)
   if (musicLabel) return musicLabel
@@ -633,6 +634,7 @@ export default function Queue({
   draftCount,
   scheduledCount,
   publishedCount,
+  needsReviewCount = 0,
   queueSearch,
   setQueueSearch,
   queueSort,
@@ -649,6 +651,7 @@ export default function Queue({
   saveEditedPost,
   duplicateQueueItem,
   updateStatus,
+  updateManualPublishingStatus,
   deleteQueueItem,
   updateQueueItemContent,
   setActiveTab,
@@ -1081,14 +1084,17 @@ ${item.content_text || ''}`
 
   async function markQuoteManuallyPosted(item) {
     if (!updateQueueItemContent) {
-      updateStatus(item.id, 'published')
+      alert('Queue update helper is not available.')
       return
     }
 
     const liveUrl = clean(quoteLiveUrls[item.id] || extractLiveUrl(item))
-    if (!liveUrl) {
-      const ok = confirm('No live URL was pasted yet. Mark quote as posted without URL? You can add the URL later.')
-      if (!ok) return
+    try {
+      const parsedUrl = new URL(liveUrl)
+      if (!['http:', 'https:'].includes(parsedUrl.protocol)) throw new Error('Invalid URL protocol')
+    } catch {
+      alert('Confirm the post is live and paste its public URL before marking it posted.')
+      return
     }
 
     const now = new Date().toISOString()
@@ -1098,7 +1104,7 @@ ${item.content_text || ''}`
       'QUOTE PUBLISHING TRACKING V1',
       `Manual posting status: Posted`,
       `Posted at: ${now}`,
-      `Live URL: ${liveUrl || 'Needs live URL'}`,
+      `Live URL: ${liveUrl}`,
       `24h stats due: ${addDaysIsoString(1)}`,
       `7d stats due: ${addDaysIsoString(7)}`,
       '24h stats status: Due',
@@ -1113,9 +1119,14 @@ ${trackingBlock}`
 
     await updateQueueItemContent(item.id, {
       content_text: nextText,
-      status: 'published',
       campaign_stage: item.campaign_stage || 'Independent Daily Quote - Posted',
     })
+
+    if (updateManualPublishingStatus) {
+      await updateManualPublishingStatus(item.id, 'published', { liveUrl, platform: item.platform })
+    } else {
+      alert('Manual publishing confirmation is unavailable.')
+    }
   }
 
   async function saveQuoteLiveUrl(item) {
@@ -1359,6 +1370,7 @@ Return only:
   const statusButtons = [
     { key: 'all', label: `All (${queue.length})` },
     { key: 'draft', label: `Draft (${draftCount})` },
+    { key: 'needs_review', label: `Needs Review (${needsReviewCount})` },
     { key: 'scheduled', label: `Scheduled (${scheduledCount})` },
     { key: 'published', label: `Published (${publishedCount})` },
   ]
@@ -1633,7 +1645,7 @@ Return only:
                       <button style={smallButton} disabled={busy} onClick={() => duplicateQueueItem(item)}>Duplicate</button>
                       <button style={smallButton} disabled={busy} onClick={() => updateStatus(item.id, 'draft')}>Back to Draft</button>
                       <button style={smallButton} disabled={busy} onClick={() => markReady(item)}>Ready/Scheduled</button>
-                      <button style={activeButton} disabled={busy} onClick={() => updateStatus(item.id, 'published')}>Mark Published</button>
+                      <button style={smallButton} disabled={busy} onClick={() => alert('Confirm the live post and save its public URL in Publishing before marking it published.')}>Mark Published (requires live URL)</button>
                       <button style={deleteButton} disabled={busy} onClick={() => deleteQueueItem(item.id)}>Delete</button>
                     </div>
 

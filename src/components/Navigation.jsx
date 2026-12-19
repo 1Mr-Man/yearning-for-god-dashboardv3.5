@@ -1,3 +1,5 @@
+import './Navigation.css'
+
 const groups = [
   {
     title: 'Core',
@@ -19,6 +21,7 @@ const groups = [
       { id: 'stats-follow-up', label: 'Stats Follow-Up', icon: 'SF' },
       { id: 'content-calendar', label: 'Content Calendar', icon: 'CA' },
       { id: 'content-research', label: 'Content Research', icon: 'CR' },
+      { id: 'ai-workflows', label: 'Editorial AI Workflows', icon: 'AI' },
     ],
   },
   {
@@ -67,32 +70,48 @@ const groups = [
 
 export default function Navigation({ activeTab, setActiveTab, styles }) {
   return (
-    <nav style={styles.navShell}>
-      {groups.map((group) => (
-        <section key={group.title} style={styles.navSection}>
-          <h3 style={styles.navSectionTitle}>{group.title}</h3>
-          <div style={styles.navGrid}>
-            {group.tabs.map((tab) => {
-              const isActive = activeTab === tab.id
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  style={
-                    isActive
-                      ? { ...styles.navButton, ...styles.activeNavButton }
-                      : styles.navButton
-                  }
-                >
-                  <span style={styles.navIcon}>{tab.icon}</span>
-                  <span>{tab.label}</span>
-                </button>
-              )
-            })}
-          </div>
-        </section>
-      ))}
+    <nav className="yfg-navigation" style={styles.navShell} aria-label="Workspace navigation">
+      <label className="yfg-navigation-mobile-label" htmlFor="yfg-navigation-mobile">Go to section</label>
+      <select
+        id="yfg-navigation-mobile"
+        className="yfg-navigation-mobile"
+        value={activeTab}
+        onChange={(event) => setActiveTab(event.target.value)}
+        aria-label="Go to workspace section"
+      >
+        {groups.map((group) => (
+          <optgroup key={group.title} label={group.title}>
+            {group.tabs.map((tab) => <option key={tab.id} value={tab.id}>{tab.label}</option>)}
+          </optgroup>
+        ))}
+      </select>
+      <div className="yfg-navigation-desktop">
+        {groups.map((group) => (
+          <section key={group.title} style={styles.navSection}>
+            <h3 style={styles.navSectionTitle}>{group.title}</h3>
+            <div style={styles.navGrid}>
+              {group.tabs.map((tab) => {
+                const isActive = activeTab === tab.id
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveTab(tab.id)}
+                    style={
+                      isActive
+                        ? { ...styles.navButton, ...styles.activeNavButton }
+                        : styles.navButton
+                    }
+                  >
+                    <span style={styles.navIcon}>{tab.icon}</span>
+                    <span>{tab.label}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </section>
+        ))}
+      </div>
     </nav>
   )
 }

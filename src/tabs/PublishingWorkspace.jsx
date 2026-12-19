@@ -235,6 +235,7 @@ export default function PublishingWorkspace({
         campaign_stage: 'YFG Publishing Package',
         status: 'draft',
         scheduled_at: null,
+        approved_for_publishing: true,
         yfg_package_id: current.id,
       }))
       if (!rows.length) { setErr('No platform is ready to queue yet.'); return }

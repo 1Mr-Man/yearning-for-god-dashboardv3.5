@@ -747,8 +747,8 @@ export default function QuotesPlanner({ queue = [], performanceStats = [], setAc
         platform: 'Facebook / Instagram / Threads',
         content_text: makeReadyQuoteCaption(selectedQuote),
         campaign_stage: 'Independent Daily Quote',
-        status: 'scheduled',
-        scheduled_at: scheduled.toISOString(),
+        status: 'draft',
+        scheduled_at: null,
       }
       const { error } = await supabase.from('content_queue_main').insert([row])
       if (error) throw error
